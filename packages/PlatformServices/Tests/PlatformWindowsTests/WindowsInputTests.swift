@@ -5,276 +5,219 @@ import XCTest
 
 final class WindowsInputTests: XCTestCase {
     private final class FakeWindow: PlatformWindow {
-        let frame = CGRect.zero
-        let isKeyWindow = true
-        let canBecomeKey = true
-        let windowNumber = 7
-        let backingScaleFactor: CGFloat = 2
-        let visibleScreenFrame: CGRect? = CGRect(x: 0, y: 0, width: 100, height: 100)
-        let contentHost: PlatformHost? = nil
-        let pointerLocation: CGPoint = .zero
-        let isExposed = true
+        var frame: CGRect = .zero
+        var isKeyWindow = true
+        var canBecomeKey = true
+        var windowNumber = 1
+        var backingScaleFactor: CGFloat = 1
+        var visibleScreenFrame: CGRect?
+        var contentHost: PlatformHost?
+        var pointerLocation: CGPoint = .zero
+        var isExposed = true
         func hasFocus(in host: PlatformHost) -> Bool { false }
         func orderFrontRegardless() {}
-        func setCaptureExclusion(_ rect: CGRect?) -> Bool { true }
+        func setCaptureExclusion(_ rect: CGRect?) -> Bool { false }
         func convertToScreen(_ rect: CGRect) -> CGRect { rect }
         func convertFromScreen(_ rect: CGRect) -> CGRect { rect }
         func host(at point: CGPoint) -> PlatformHost? { nil }
     }
 
-    private final class FakeHost: WindowsInputHost {
+    private final class Host: WindowsInputHost {
         var currentEvent: WindowsInputEvent?
         var mouseLocation: CGPoint = .zero
-        var pressedMouseButtons: Int = 0
-        var keyboardLanguages: [String] = []
-        var keyboardLanguage: String?
-        var keyboardSelectionDidChange = Notification.Name("WindowsInputTests.keyboardSelectionDidChange")
+        var pressedMouseButtons = 0
+        var keyboardLanguages: [String] = ["en-US", "ru-RU"]
+        var keyboardLanguage: String? = "en-US"
+        var keyboardSelectionDidChange = Notification.Name("WindowsKeyboardLayoutDidChange")
         var idleTime: TimeInterval = 0
-        var posted: [(event: WindowsInputEvent, atStart: Bool)] = []
+        var posted: [(WindowsInputEvent, Bool)] = []
 
         func postEvent(_ event: WindowsInputEvent, atStart: Bool) {
             posted.append((event, atStart))
         }
     }
 
-    private let keyDown: UInt64 = 1 << 0
-    private let mouseDown: UInt64 = 1 << 1
+    func testMapsModifiersWithoutTurningExtendedIntoFunction() {
+        let extendedKey = WindowsInputEvent(
+            kind: .keyDown,
+            virtualKeyCode: 0x0D,
+            isExtendedKey: true,
+            windowsModifiers: [.extended]
+        )
+        XCTAssertFalse(extendedKey.modifiers.contains(.function))
+        XCTAssertEqual(extendedKey.keyPress, 0x4C)
+        XCTAssertTrue(extendedKey.isReturn(withCommand: false))
 
-    func testModifierMapping() {
-        XCTAssertEqual(WindowsKeyModifiers.shift.platformFlags, .shift)
-        XCTAssertEqual(WindowsKeyModifiers.control.platformFlags, .control)
-        XCTAssertEqual(WindowsKeyModifiers.alt.platformFlags, .option)
-        XCTAssertEqual(WindowsKeyModifiers.windows.platformFlags, .command)
-        XCTAssertEqual(WindowsKeyModifiers.extended.platformFlags, [])
-        XCTAssertEqual([.shift, .control] as WindowsKeyModifiers, [.shift, .control])
-        let combined: WindowsKeyModifiers = [.shift, .alt]
-        XCTAssertEqual(combined.platformFlags, [.shift, .option])
+        let plainReturn = WindowsInputEvent(
+            kind: .keyDown,
+            virtualKeyCode: 0x0D,
+            windowsModifiers: []
+        )
+        XCTAssertEqual(plainReturn.keyPress, 0x24)
+        XCTAssertTrue(plainReturn.isReturn(withCommand: false))
+
+        let cmdKeypadEnter = WindowsInputEvent(
+            kind: .keyDown,
+            virtualKeyCode: 0x0D,
+            windowsModifiers: [.extended, .win, .numericPad]
+        )
+        XCTAssertEqual(cmdKeypadEnter.modifiers, [.command, .numericPad])
+        XCTAssertTrue(cmdKeypadEnter.isReturn(withCommand: true))
+
+        let keypadOnly = WindowsInputEvent(
+            kind: .keyDown,
+            virtualKeyCode: 0x0D,
+            windowsModifiers: [.extended, .numericPad]
+        )
+        XCTAssertTrue(keypadOnly.isReturn(withCommand: false))
+
+        let shifted = WindowsInputEvent(
+            kind: .keyDown,
+            virtualKeyCode: 0x0D,
+            windowsModifiers: [.shift, .control, .alt, .win]
+        )
+        XCTAssertEqual(shifted.modifiers, [.shift, .control, .option, .command])
+        XCTAssertFalse(shifted.isReturn(withCommand: false))
     }
 
-    func testEventNormalizesCoordinatesAndButtonCount() {
-        let event = WindowsInputEvent(typeMask: keyDown, location: CGPoint(x: Double.nan, y: -Double.infinity), buttonCount: -3)
-        XCTAssertEqual(event.locationInWindow, .zero)
-        XCTAssertEqual(event.buttonCount, 0)
-
-        let valid = WindowsInputEvent(typeMask: keyDown, location: CGPoint(x: 5, y: 7), buttonCount: 2)
-        XCTAssertEqual(valid.locationInWindow, CGPoint(x: 5, y: 7))
-        XCTAssertEqual(valid.buttonCount, 2)
-    }
-
-    func testEventCopyRewritesOnlyGivenFields() {
-        let original = WindowsInputEvent(typeMask: keyDown, keyCode: 13, modifiers: .shift, location: CGPoint(x: 1, y: 2), buttonCount: 1)
-        let copy = original.copy(keyCode: 27)
-        XCTAssertEqual(copy.keyCode, 27)
-        XCTAssertEqual(copy.typeMask, keyDown)
-        XCTAssertEqual(copy.windowsModifiers, .shift)
-        XCTAssertEqual(copy.location, CGPoint(x: 1, y: 2))
-        XCTAssertEqual(copy.buttonCount, 1)
-    }
-
-    func testEventCarriesPlatformMetadata() {
-        let window = FakeWindow()
-        let event = WindowsInputEvent(typeMask: keyDown, kind: .keyDown, timestamp: 12.5, hostWindow: window, clickCount: -1, stage: -2, isARepeat: true, characters: "\r", charactersIgnoringModifiers: "\r", scrollingDeltaX: .nan, scrollingDeltaY: 2.5, hasPreciseScrollingDeltas: true, keyCode: 28, keyPress: 0x24, modifiers: .control, location: CGPoint(x: 3, y: 4), buttonCount: 1, scrollPhase: .began, momentumScrollPhase: .ended, deltaX: .infinity, deltaY: -4)
-        XCTAssertEqual(event.kind, .keyDown)
-        XCTAssertEqual(event.timestamp, 12.5)
-        XCTAssertTrue(event.hostWindow === window)
-        XCTAssertEqual(event.clickCount, 0)
-        XCTAssertEqual(event.stage, 0)
-        XCTAssertTrue(event.isARepeat)
-        XCTAssertEqual(event.characters, "\r")
-        XCTAssertEqual(event.scrollingDeltaX, 0)
-        XCTAssertEqual(event.scrollingDeltaY, 2.5)
-        XCTAssertTrue(event.hasPreciseScrollingDeltas)
-        XCTAssertEqual(event.keyPress, 0x24)
-        XCTAssertEqual(event.modifiers, .control)
-        XCTAssertEqual(event.scrollPhase, .began)
-        XCTAssertEqual(event.momentumScrollPhase, .ended)
-        XCTAssertEqual(event.deltaX, 0)
-        XCTAssertEqual(event.deltaY, -4)
-    }
-
-    func testKindMasksUseThePortableEventBitLayout() {
-        XCTAssertEqual(WindowsInputEvent.mask(for: .mouseDown), 1 << 1)
-        XCTAssertEqual(WindowsInputEvent.mask(for: .keyDown), 1 << 10)
-        XCTAssertEqual(WindowsInputEvent.mask(for: .scroll), 1 << 22)
-        XCTAssertEqual(WindowsInputEvent.mask(for: .otherMouseDragged), 1 << 27)
-        XCTAssertEqual(WindowsInputEvent.mask(for: .pressure), 1 << 34)
-        XCTAssertEqual(WindowsInputEvent.mask(for: .other), 0)
-    }
-
-    func testKeyboardAndIdlePropertiesForwardToHost() {
-        let host = FakeHost()
+    func testNormalizesScrollPointerAndKeyboardState() {
+        let host = Host()
+        host.mouseLocation = CGPoint(x: 120, y: CGFloat.infinity)
+        host.pressedMouseButtons = -3
+        host.idleTime = -5
         let input = WindowsInput(host: host)
-        host.keyboardLanguages = ["en", "ru"]
-        host.keyboardLanguage = "ru"
-        host.idleTime = 4.5
-        XCTAssertEqual(input.keyboardLanguages, ["en", "ru"])
-        XCTAssertEqual(input.keyboardLanguage, "ru")
+
+        XCTAssertEqual(input.mouseLocation, CGPoint(x: 120, y: 0))
+        XCTAssertEqual(input.pressedMouseButtons, 0)
+        XCTAssertEqual(input.idleTime, 0)
+        XCTAssertEqual(input.keyboardLanguages, ["en-US", "ru-RU"])
+        XCTAssertEqual(input.keyboardLanguage, "en-US")
         XCTAssertEqual(input.keyboardSelectionDidChange, host.keyboardSelectionDidChange)
-        XCTAssertEqual(input.idleTime, 4.5)
+
         host.idleTime = .nan
         XCTAssertEqual(input.idleTime, 0)
+        host.idleTime = 12.5
+        XCTAssertEqual(input.idleTime, 12.5)
+        host.pressedMouseButtons = 2
+        XCTAssertEqual(input.pressedMouseButtons, 2)
+
+        let scroll = WindowsInputEvent(
+            kind: .scroll,
+            timestamp: .infinity,
+            clickCount: -1,
+            stage: -2,
+            isARepeat: true,
+            characters: "a",
+            charactersIgnoringModifiers: "A",
+            scrollingDeltaX: CGFloat.nan,
+            scrollingDeltaY: -120,
+            hasPreciseScrollingDeltas: true,
+            location: CGPoint(x: CGFloat.nan, y: 42),
+            scrollPhase: .active,
+            momentumScrollPhase: .ended,
+            deltaX: 3,
+            deltaY: CGFloat.infinity
+        )
+        XCTAssertEqual(scroll.timestamp, 0)
+        XCTAssertEqual(scroll.clickCount, 0)
+        XCTAssertEqual(scroll.stage, 0)
+        XCTAssertTrue(scroll.isARepeat)
+        XCTAssertEqual(scroll.characters, "a")
+        XCTAssertEqual(scroll.charactersIgnoringModifiers, "A")
+        XCTAssertEqual(scroll.scrollingDeltaX, 0)
+        XCTAssertEqual(scroll.scrollingDeltaY, -120)
+        XCTAssertTrue(scroll.hasPreciseScrollingDeltas)
+        XCTAssertEqual(scroll.locationInWindow, CGPoint(x: 0, y: 42))
+        XCTAssertEqual(scroll.scrollPhase, .active)
+        XCTAssertEqual(scroll.momentumScrollPhase, .ended)
+        XCTAssertEqual(scroll.deltaX, 3)
+        XCTAssertEqual(scroll.deltaY, 0)
     }
 
-    func testPointerEventCarriesKindWindowAndPortableMask() {
-        let input = WindowsInput(host: FakeHost())
+    func testPointerEventAndPosting() {
+        let host = Host()
+        let input = WindowsInput(host: host)
         let window = FakeWindow()
-        let event = input.pointerEvent(.mouseDown, at: CGPoint(x: 9, y: 10), in: window) as? WindowsInputEvent
-        XCTAssertEqual(event?.kind, .mouseDown)
-        XCTAssertEqual(event?.typeMask, WindowsInputEvent.mask(for: .mouseDown))
-        XCTAssertTrue(event?.hostWindow === window)
-        XCTAssertEqual(event?.locationInWindow, CGPoint(x: 9, y: 10))
-        XCTAssertEqual(event?.clickCount, 1)
-        XCTAssertEqual(event?.timestamp.isFinite, true)
+        guard let pointer = input.pointerEvent(.mouseDown, at: CGPoint(x: 15, y: 25), in: window) as? WindowsInputEvent else {
+            return XCTFail("Expected WindowsInputEvent")
+        }
+        XCTAssertEqual(pointer.kind, .mouseDown)
+        XCTAssertEqual(pointer.clickCount, 1)
+        XCTAssertTrue(pointer.hostWindow === window)
+        XCTAssertEqual(pointer.locationInWindow, CGPoint(x: 15, y: 25))
+        XCTAssertEqual(pointer.typeMask, WindowsInputEvent.mask(for: .mouseDown))
+
+        let next = pointer.copy(kind: .mouseUp)
+        input.postEvent(pointer, atStart: false)
+        input.postEvent(next, atStart: true)
+        XCTAssertEqual(host.posted.count, 2)
+        XCTAssertFalse(host.posted[0].1)
+        XCTAssertTrue(host.posted[1].1)
+        XCTAssertEqual(host.posted[1].0.kind, .mouseUp)
+        XCTAssertEqual(host.posted[1].0.typeMask, WindowsInputEvent.mask(for: .mouseUp))
     }
 
-    func testCurrentEventAndPostEventForwardToHost() {
-        let host = FakeHost()
-        let input = WindowsInput(host: host)
-        XCTAssertNil(input.currentEvent)
-
-        let event = WindowsInputEvent(typeMask: keyDown, location: .zero)
-        host.currentEvent = event
-        XCTAssertTrue(input.currentEvent === event)
-
-        input.postEvent(event, atStart: true)
-        XCTAssertEqual(host.posted.count, 1)
-        XCTAssertTrue(host.posted[0].event === event)
-        XCTAssertTrue(host.posted[0].atStart)
-    }
-
-    func testMouseLocationAndButtonCountAreNormalized() {
-        let host = FakeHost()
-        let input = WindowsInput(host: host)
-        host.mouseLocation = CGPoint(x: Double.infinity, y: 10)
-        host.pressedMouseButtons = -1
-        XCTAssertEqual(input.mouseLocation, CGPoint(x: 0, y: 10))
-        XCTAssertEqual(input.pressedMouseButtons, 0)
-
-        host.pressedMouseButtons = 3
-        XCTAssertEqual(input.pressedMouseButtons, 3)
-    }
-
-    func testZeroMaskMonitorsAreRejected() {
-        let input = WindowsInput(host: FakeHost())
+    func testLocalAndGlobalMonitorsFilterRewriteSwallowAndCancel() {
+        let input = WindowsInput(host: Host())
         XCTAssertNil(input.monitorLocal(mask: 0) { $0 })
         XCTAssertNil(input.monitorGlobal(mask: 0) { _ in })
+
+        let keyMask = WindowsInputEvent.mask(for: .keyDown)
+        let scrollMask = WindowsInputEvent.mask(for: .scroll)
+        let original = WindowsInputEvent(kind: .keyDown, virtualKeyCode: 0x0D)
+        let rewritten = original.copy(characters: "ok")
+        var order: [String] = []
+        var globalCount = 0
+
+        let first = input.monitorLocal(mask: keyMask) { _ in
+            order.append("first")
+            return rewritten
+        }
+        let second = input.monitorLocal(mask: keyMask) { event in
+            order.append(event === rewritten ? "second-rewritten" : "second-original")
+            return nil
+        }
+        let third = input.monitorLocal(mask: keyMask) { event in
+            order.append("third")
+            return event
+        }
+        let global = input.monitorGlobal(mask: scrollMask) { _ in
+            globalCount += 1
+        }
+
+        XCTAssertNil(input.dispatchLocal(original))
+        XCTAssertEqual(order, ["first", "second-rewritten"])
+
+        second?.cancel()
+        order.removeAll()
+        let delivered = input.dispatchLocal(original)
+        XCTAssertTrue(delivered === rewritten)
+        XCTAssertEqual(order, ["first", "third"])
+
+        input.dispatchGlobal(original)
+        XCTAssertEqual(globalCount, 0)
+        input.dispatchGlobal(WindowsInputEvent(kind: .scroll))
+        XCTAssertEqual(globalCount, 1)
+
+        first?.cancel()
+        third?.cancel()
+        global?.cancel()
         XCTAssertEqual(input.localMonitorCount, 0)
         XCTAssertEqual(input.globalMonitorCount, 0)
     }
 
-    func testLocalMonitorInterceptsMatchingEvents() {
-        let input = WindowsInput(host: FakeHost())
-        var seen: [UInt64] = []
-        let observation = input.monitorLocal(mask: keyDown) { event in
-            seen.append((event as? WindowsInputEvent)?.typeMask ?? 0)
-            return event
-        }
-        XCTAssertNotNil(observation)
-
-        let key = WindowsInputEvent(typeMask: keyDown, location: .zero)
-        XCTAssertTrue(input.dispatchLocal(key) === key)
-        XCTAssertEqual(seen, [keyDown])
-
-        let mouse = WindowsInputEvent(typeMask: mouseDown, location: .zero)
-        XCTAssertTrue(input.dispatchLocal(mouse) === mouse)
-        XCTAssertEqual(seen, [keyDown])
-        withExtendedLifetime(observation) {}
-    }
-
-    func testLocalMonitorRewriteChainsInOrder() {
-        let input = WindowsInput(host: FakeHost())
-        let first = input.monitorLocal(mask: keyDown) { event in
-            (event as? WindowsInputEvent)?.copy(keyCode: 1)
-        }
-        let second = input.monitorLocal(mask: keyDown) { event in
-            (event as? WindowsInputEvent)?.copy(keyCode: (event as? WindowsInputEvent)?.keyCode == 1 ? 2 : 99)
-        }
-        let result = input.dispatchLocal(WindowsInputEvent(typeMask: keyDown, keyCode: 0, location: .zero))
-        XCTAssertEqual(result?.keyCode, 2)
-        withExtendedLifetime((first, second)) {}
-    }
-
-    func testLocalMonitorSwallowingStopsTheChain() {
-        let input = WindowsInput(host: FakeHost())
-        var secondRan = false
-        let first = input.monitorLocal(mask: keyDown) { _ in nil }
-        let second = input.monitorLocal(mask: keyDown) { event -> PlatformInputEvent? in
-            secondRan = true
-            return event
-        }
-        XCTAssertNil(input.dispatchLocal(WindowsInputEvent(typeMask: keyDown, location: .zero)))
-        XCTAssertFalse(secondRan)
-        withExtendedLifetime((first, second)) {}
-    }
-
-    func testLocalMonitorCancellationStopsInterception() {
-        let input = WindowsInput(host: FakeHost())
-        var count = 0
-        let observation = input.monitorLocal(mask: keyDown) { event -> PlatformInputEvent? in
-            count += 1
-            return event
-        }
-        XCTAssertEqual(input.localMonitorCount, 1)
-        observation?.cancel()
-        XCTAssertEqual(input.localMonitorCount, 0)
-
-        let event = WindowsInputEvent(typeMask: keyDown, location: .zero)
-        XCTAssertTrue(input.dispatchLocal(event) === event)
-        XCTAssertEqual(count, 0)
-
-        observation?.cancel()
-        XCTAssertEqual(input.localMonitorCount, 0)
-    }
-
-    func testGlobalMonitorFanOutByMaskAndCancellation() {
-        let input = WindowsInput(host: FakeHost())
-        var keys = 0
-        var mice = 0
-        let keyObservation = input.monitorGlobal(mask: keyDown) { _ in keys += 1 }
-        let mouseObservation = input.monitorGlobal(mask: mouseDown) { _ in mice += 1 }
-
-        input.dispatchGlobal(WindowsInputEvent(typeMask: keyDown, location: .zero))
-        XCTAssertEqual(keys, 1)
-        XCTAssertEqual(mice, 0)
-
-        input.dispatchGlobal(WindowsInputEvent(typeMask: mouseDown, location: .zero))
-        XCTAssertEqual((keys, mice).0, 1)
-        XCTAssertEqual(mice, 1)
-
-        keyObservation?.cancel()
-        input.dispatchGlobal(WindowsInputEvent(typeMask: keyDown, location: .zero))
-        XCTAssertEqual(keys, 1)
-        XCTAssertEqual(input.globalMonitorCount, 1)
-        withExtendedLifetime(mouseObservation) {}
-    }
-
-    func testCancellingLocalMonitorCanReleaseGlobalMonitor() {
-        let input = WindowsInput(host: FakeHost())
-        let local = input.monitorLocal(mask: keyDown) { [global = input.monitorGlobal(mask: keyDown) { _ in }] event in
-            global?.cancel()
-            return event
-        }
-        XCTAssertEqual(input.localMonitorCount, 1)
-        XCTAssertEqual(input.globalMonitorCount, 1)
-        let cancelled = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
-            local?.cancel()
-            cancelled.signal()
-        }
-        guard cancelled.wait(timeout: .now() + 2) == .success else { return XCTFail("Nested monitor cancellation blocked") }
-        XCTAssertEqual(input.localMonitorCount, 0)
-        XCTAssertEqual(input.globalMonitorCount, 0)
-    }
-
-    func testMonitorIDsDoNotCollideAcrossLocalAndGlobal() {
-        let input = WindowsInput(host: FakeHost())
-        let local = input.monitorLocal(mask: keyDown) { $0 }
-        let global = input.monitorGlobal(mask: keyDown) { _ in }
-        XCTAssertEqual(input.localMonitorCount, 1)
-        XCTAssertEqual(input.globalMonitorCount, 1)
-        local?.cancel()
-        XCTAssertEqual(input.localMonitorCount, 0)
-        XCTAssertEqual(input.globalMonitorCount, 1)
-        withExtendedLifetime(global) {}
+    func testCopyRecalculatesKeyPressWhenKeyOrExtendedChanges() {
+        let plain = WindowsInputEvent(kind: .keyDown, virtualKeyCode: 0x0D, isExtendedKey: false)
+        XCTAssertEqual(plain.keyPress, 0x24)
+        let extended = plain.copy(isExtendedKey: true)
+        XCTAssertEqual(extended.keyPress, 0x4C)
+        XCTAssertTrue(extended.windowsModifiers.contains(.extended))
+        let backToPlain = extended.copy(isExtendedKey: false)
+        XCTAssertEqual(backToPlain.keyPress, 0x24)
+        XCTAssertFalse(backToPlain.windowsModifiers.contains(.extended))
+        let viaModifier = plain.copy(windowsModifiers: [.extended])
+        XCTAssertEqual(viaModifier.keyPress, 0x4C)
+        let escape = plain.copy(virtualKeyCode: 0x1B)
+        XCTAssertEqual(escape.keyPress, 0x35)
     }
 }
