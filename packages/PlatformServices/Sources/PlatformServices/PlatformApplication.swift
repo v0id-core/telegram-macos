@@ -184,9 +184,12 @@ public protocol PlatformInputEvent: AnyObject {
     var momentumScrollPhase: PlatformScrollPhase { get }
     var deltaX: CGFloat { get }
     var deltaY: CGFloat { get }
+    func withoutModifiers(_ modifiers: PlatformModifierFlags) -> PlatformInputEvent?
 }
 
 public extension PlatformInputEvent {
+    func withoutModifiers(_ modifiers: PlatformModifierFlags) -> PlatformInputEvent? { nil }
+
     func isReturn(withCommand: Bool) -> Bool {
         guard keyPress == 0x24 || keyPress == 0x4C else { return false }
         return withCommand ? modifiers.contains(.command) : [0, 1 << 16, 1 << 21].contains(modifiers.rawValue)

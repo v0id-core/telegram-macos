@@ -14,6 +14,22 @@ extension NSEvent: PlatformInputEvent {
     public var scrollPhase: PlatformScrollPhase { hasGesturePhase ? PlatformScrollPhase(phase) : .none }
     public var momentumScrollPhase: PlatformScrollPhase { hasGesturePhase ? PlatformScrollPhase(momentumPhase) : .none }
     private var hasGesturePhase: Bool { [.scrollWheel, .magnify, .rotate, .swipe].contains(type) }
+
+    public func withoutModifiers(_ modifiers: PlatformModifierFlags) -> PlatformInputEvent? {
+        let next = modifierFlags.subtracting(NSEvent.ModifierFlags(rawValue: modifiers.rawValue))
+        switch type {
+        case .leftMouseDown, .leftMouseDragged, .leftMouseUp,
+             .rightMouseDown, .rightMouseDragged, .rightMouseUp,
+             .otherMouseDown, .otherMouseDragged, .otherMouseUp:
+            return NSEvent.mouseEvent(
+                with: type, location: locationInWindow, modifierFlags: next,
+                timestamp: timestamp, windowNumber: windowNumber, context: nil,
+                eventNumber: eventNumber, clickCount: clickCount, pressure: pressure
+            )
+        default:
+            return nil
+        }
+    }
 }
 
 public extension PlatformInputEvent {

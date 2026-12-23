@@ -152,3 +152,22 @@ public final class LoomHostedImageLayer: LoomHostedLayer {
         }
     }
 }
+
+public final class LoomHostedSpoilerDust: LoomHostedLayer {
+    private let particles = SpoilerDust.make()
+    private let color: CGColor
+
+    public init(color: CGColor) {
+        self.color = color
+        setPlayable(false)
+    }
+
+    public var layer: CALayer { particles }
+    public var playsMedia: Bool { true }
+
+    public func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {
+        SpoilerDust.update(particles, rect: CGRect(origin: .zero, size: size), color: color)
+    }
+
+    public func setPlayable(_ playable: Bool) { SpoilerDust.freeze(layer, !playable) }
+}

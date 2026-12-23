@@ -259,4 +259,23 @@ final class LinuxInputTests: XCTestCase {
         XCTAssertEqual(input.globalMonitorCount, 1)
         withExtendedLifetime(global) {}
     }
+
+    func testWithoutModifiersCopiesEventThroughProtocol() throws {
+        let original = LinuxInputEvent(
+            typeMask: mouseDown,
+            kind: .mouseDown,
+            timestamp: 42,
+            clickCount: 2,
+            modifiers: [.control, .shift, .alt, .super],
+            location: CGPoint(x: 12, y: 34)
+        )
+        let event: PlatformInputEvent = original
+        let copied = try XCTUnwrap(event.withoutModifiers([.control, .option]))
+        XCTAssertEqual(copied.modifiers, [.shift, .command])
+        XCTAssertEqual(copied.kind, .mouseDown)
+        XCTAssertEqual(copied.timestamp, 42)
+        XCTAssertEqual(copied.clickCount, 2)
+        XCTAssertEqual(copied.locationInWindow, CGPoint(x: 12, y: 34))
+        XCTAssertEqual(original.modifiers, [.control, .shift, .option, .command])
+    }
 }

@@ -1,4 +1,3 @@
-import Cocoa
 import InlineStickerLayer
 import InputDataUI
 import InputTextView
@@ -6,6 +5,7 @@ import InstantPageRendering
 import LoomCore
 import LoomAppKit; import Colors; import FoundationUtils
 import LoomUI
+import PlatformServices
 import TelegramContext
 import TelegramCore
 import TelegramMedia
@@ -56,32 +56,13 @@ final class ArticleAttachment<Content>: LoomHostedControl {
     let content: Content
     private let clean: (Content) -> Void
 
-    init(_ view: NSView, _ content: Content, followsAncestorMotion: Bool = false, apply: @escaping (Content, Element) -> Void = { _, _ in }, clean: @escaping (Content) -> Void = { _ in }) {
+    init(_ view: PlatformHost, _ content: Content, followsAncestorMotion: Bool = false, apply: @escaping (Content, Element) -> Void = { _, _ in }, clean: @escaping (Content) -> Void = { _ in }) {
         self.content = content
         self.clean = clean
         super.init(view, motion: followsAncestorMotion) { apply(content, $0) }
     }
 
     deinit { clean(content) }
-}
-
-private final class ArticleDust: LoomHostedLayer {
-    private let particles = SpoilerDust.make()
-    private let color: CGColor
-
-    init(color: CGColor) {
-        self.color = color
-        setPlayable(false)
-    }
-
-    var layer: CALayer { particles }
-    var playsMedia: Bool { true }
-
-    func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {
-        SpoilerDust.update(particles, rect: CGRect(origin: .zero, size: size), color: color)
-    }
-
-    func setPlayable(_ playable: Bool) { SpoilerDust.freeze(layer, !playable) }
 }
 
 public final class ArticlePreview {
@@ -119,7 +100,7 @@ public final class ArticlePreview {
     private var buttons: [String: InstantPageInlineButtonAttachment] = [:]
     private var paragraphs: [String: (selection: [CGRect], concealed: Bool, value: Value)] = [:]
     private(set) var bodies: [Int: ArticlePreview] = [:]
-    private var pressEvent: NSEvent?
+    private var pressEvent: PlatformInputEvent?
     private var forwards = false
     private var isSection = false
     private var replaysPress = false
@@ -248,9 +229,9 @@ private extension ArticlePreview {
         }
     }
 
-    func route(_ event: NSEvent, at point: CGPoint) -> Bool {
-        switch event.type {
-        case .leftMouseDown:
+    func route(_ event: PlatformInputEvent, at point: CGPoint) -> Bool {
+        switch event.kind {
+        case .mouseDown:
             if !replaysPress { pressEvent = event }
             forwards = false
             set("clicks", .int(event.clickCount))
@@ -263,9 +244,9 @@ private extension ArticlePreview {
             view.runtime.handle("pressOutside")
             forwardPress()
             return true
-        case .leftMouseDragged:
+        case .mouseDragged:
             if forwards { view.nextResponder?.mouseDragged(with: event) }
-        case .leftMouseUp:
+        case .mouseUp:
             if forwards { view.nextResponder?.mouseUp(with: event) }
             forwards = false
         default:
@@ -274,11 +255,9 @@ private extension ArticlePreview {
         return false
     }
 
-    func replay(_ event: NSEvent, on target: Element) -> Bool {
-        guard event.modifierFlags.contains(.control), ["iBeam", "pointingHand", "arrow"].contains(target.style.cursor),
-              let press = NSEvent.mouseEvent(with: .leftMouseDown, location: event.locationInWindow, modifierFlags: event.modifierFlags.subtracting(.control),
-                                             timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil, eventNumber: event.eventNumber,
-                                             clickCount: event.clickCount, pressure: event.pressure) else { return false }
+    func replay(_ event: PlatformInputEvent, on target: Element) -> Bool {
+        guard event.modifiers.contains(.control), ["iBeam", "pointingHand", "arrow"].contains(target.style.cursor),
+              let press = event.withoutModifiers(.control) else { return false }
         replaysPress = true
         defer { replaysPress = false }
         view.mouseDown(with: press)
@@ -293,7 +272,7 @@ private extension ArticlePreview {
         view.nextResponder?.mouseDown(with: pressEvent)
     }
 
-    func scroll(_ event: NSEvent) -> Bool {
+    func scroll(_ event: PlatformInputEvent) -> Bool {
         let point = view.convert(event.locationInWindow, from: nil)
         view.runtime.handle("wheel", [.double(point.x), .double(point.y), .double(event.scrollingDeltaX), .double(event.scrollingDeltaY)])
         guard isTrue("wheelTaken") else { return false }
@@ -335,7 +314,7 @@ private extension ArticlePreview {
 
 private extension ArticlePreview {
     func layer(_ source: String) -> (any LoomHostedLayer)? {
-        if source.hasPrefix(Self.dustPrefix) { return current.map { ArticleDust(color: $0.theme.textCategories.paragraph.color.cgColor) } }
+        if source.hasPrefix(Self.dustPrefix) { return current.map { LoomHostedSpoilerDust(color: $0.theme.textCategories.paragraph.color.cgColor) } }
         guard let context, let end = source.lastIndex(of: ":"), let ink = emoji[String(source[..<end])] else { return nil }
         return LoomAnimatedEmoji(InlineStickerItemLayer(
             account: context.account, inlinePacksContext: context.inlinePacksContext, emoji: ink.emoji, size: ink.rect.size, playPolicy: .loop,

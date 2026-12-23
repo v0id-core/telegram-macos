@@ -25,6 +25,9 @@ public extension LoomView {
 }
 
 public extension PlatformResponder {
+    func mouseDown(with event: PlatformInputEvent) { (event as? NSEvent).map { mouseDown(with: $0) } }
+    func mouseDragged(with event: PlatformInputEvent) { (event as? NSEvent).map { mouseDragged(with: $0) } }
+    func mouseUp(with event: PlatformInputEvent) { (event as? NSEvent).map { mouseUp(with: $0) } }
     func keyDown(with event: PlatformInputEvent) { (event as? NSEvent).map { keyDown(with: $0) } }
     func rightMouseDown(with event: PlatformInputEvent) { (event as? NSEvent).map { rightMouseDown(with: $0) } }
 }

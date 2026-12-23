@@ -132,6 +132,15 @@ public final class WindowsInputEvent: PlatformInputEvent {
             deltaY: deltaY ?? self.deltaY
         )
     }
+
+    public func withoutModifiers(_ modifiers: PlatformModifierFlags) -> PlatformInputEvent? {
+        var next = windowsModifiers
+        if modifiers.contains(.shift) { next.remove(.shift) }
+        if modifiers.contains(.control) { next.remove(.control) }
+        if modifiers.contains(.option) { next.remove(.alt) }
+        if modifiers.contains(.command) { next.remove(.windows) }
+        return copy(modifiers: next)
+    }
 }
 
 public protocol WindowsInputHost: AnyObject {
